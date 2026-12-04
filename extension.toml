@@ -2,9 +2,12 @@ id = "groovy"
 name = "Groovy"
 version = "1.3.0"
 schema_version = 1
-authors = ["Valentine Briese <valentinegb@icloud.com>"]
+authors = [
+    "aurus-mf <khilal.shpiro@gmail.com>",
+    "Valentine Briese <valentinegb@icloud.com>",
+]
 description = "Groovy (build.gradle) support."
-repository = "https://github.com/valentinegb/zed-groovy"
+repository = "https://github.com/aurus-mf/zed-groovy"
 
 [language_servers.groovy]
 name = "Groovy"
