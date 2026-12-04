@@ -13,6 +13,26 @@ struct GroovyExtension {
 }
 
 impl GroovyExtension {
+    fn find_cached_binary_path(&self, asset_name: &str) -> Option<String> {
+        let entries = fs::read_dir(".").ok()?;
+        let mut paths = Vec::new();
+
+        for entry in entries.flatten() {
+            let path = entry
+                .path()
+                .join(asset_name)
+                .join("groovy_language_server_wrapper");
+
+            if fs::metadata(&path).is_ok_and(|stat| stat.is_file()) {
+                let path = path.to_string_lossy();
+                paths.push(path.strip_prefix("./").unwrap_or(&path).to_string());
+            }
+        }
+
+        paths.sort();
+        paths.pop()
+    }
+
     fn language_server_binary_path(
         &mut self,
         language_server_id: &LanguageServerId,
@@ -28,13 +48,6 @@ impl GroovyExtension {
             &LanguageServerInstallationStatus::CheckingForUpdate,
         );
 
-        let release = latest_github_release(
-            "valentinegb/groovy-language-server",
-            GithubReleaseOptions {
-                require_assets: true,
-                pre_release: false,
-            },
-        )?;
         let (platform, _arch) = current_platform();
         let asset_name = format!(
             "groovy-language-server-{os}",
@@ -45,11 +58,35 @@ impl GroovyExtension {
             },
         );
         let asset_file = format!("{asset_name}.zip");
-        let asset = release
-            .assets
-            .iter()
-            .find(|asset| asset.name == asset_file)
-            .ok_or_else(|| format!("no asset found matching {asset_file:?}"))?;
+
+        let release = match latest_github_release(
+            "valentinegb/groovy-language-server",
+            GithubReleaseOptions {
+                require_assets: true,
+                pre_release: false,
+            },
+        ) {
+            Ok(release) => release,
+            Err(error) => {
+                if let Some(path) = self.find_cached_binary_path(&asset_name) {
+                    self.cached_binary_path = Some(path.clone());
+                    return Ok(path);
+                }
+                return Err(error);
+            }
+        };
+
+        let asset = match release.assets.iter().find(|asset| asset.name == asset_file) {
+            Some(asset) => asset,
+            None => {
+                if let Some(path) = self.find_cached_binary_path(&asset_name) {
+                    self.cached_binary_path = Some(path.clone());
+                    return Ok(path);
+                }
+                return Err(format!("no asset found matching {asset_file:?}"));
+            }
+        };
+
         let version_dir = format!("groovy-language-server-{}", release.version);
         let binary_path = format!("{version_dir}/{asset_name}/groovy_language_server_wrapper");
 
@@ -58,8 +95,15 @@ impl GroovyExtension {
                 language_server_id,
                 &LanguageServerInstallationStatus::Downloading,
             );
-            download_file(&asset.download_url, &version_dir, DownloadedFileType::Zip)
-                .map_err(|e| format!("failed to download file: {e}"))?;
+            if let Err(error) =
+                download_file(&asset.download_url, &version_dir, DownloadedFileType::Zip)
+            {
+                if let Some(path) = self.find_cached_binary_path(&asset_name) {
+                    self.cached_binary_path = Some(path.clone());
+                    return Ok(path);
+                }
+                return Err(format!("failed to download file: {error}"));
+            }
             make_file_executable(&binary_path)?;
 
             let entries =
